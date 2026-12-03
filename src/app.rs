@@ -169,6 +169,7 @@ impl PrompterApp {
 
 impl eframe::App for PrompterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.set_visuals(egui::Visuals::light());
         self.poll_runner_events();
 
         // Top Panel: File bar + Aggregated Commands Section
@@ -391,23 +392,23 @@ impl eframe::App for PrompterApp {
                         for (i, item) in self.prompts.iter().enumerate() {
                             let is_selected = self.selected_idx == Some(i);
                             let (badge_text, badge_color) = match item.status {
-                                RunStatus::Idle => ("Idle", egui::Color32::GRAY),
-                                RunStatus::Running => ("Running", egui::Color32::from_rgb(230, 170, 40)),
-                                RunStatus::Success => ("OK", egui::Color32::from_rgb(60, 180, 90)),
-                                RunStatus::Failed => ("Error", egui::Color32::from_rgb(210, 70, 70)),
+                                RunStatus::Idle => ("Idle", egui::Color32::from_gray(110)),
+                                RunStatus::Running => ("Running", egui::Color32::from_rgb(180, 110, 0)),
+                                RunStatus::Success => ("OK", egui::Color32::from_rgb(22, 130, 60)),
+                                RunStatus::Failed => ("Error", egui::Color32::from_rgb(190, 40, 40)),
                             };
 
                             let stroke = if is_selected {
-                                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 160, 255))
+                                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(59, 130, 246))
                             } else {
-                                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(70))
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(210))
                             };
 
                             let frame = egui::Frame::none()
                                 .fill(if is_selected {
-                                    egui::Color32::from_gray(42)
+                                    egui::Color32::from_rgb(235, 243, 255)
                                 } else {
-                                    egui::Color32::from_gray(30)
+                                    egui::Color32::from_rgb(248, 249, 251)
                                 })
                                 .stroke(stroke)
                                 .rounding(6.0)
@@ -417,20 +418,31 @@ impl eframe::App for PrompterApp {
                                 .show(ui, |ui| {
                                     ui.set_width(card_width - 20.0);
                                     ui.set_min_height(90.0);
-                                    ui.horizontal(|ui| {
-                                        ui.strong(format!("#{}", i + 1));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(egui::RichText::new(badge_text).color(badge_color).small().strong());
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!("#{}", i + 1))
+                                                    .color(egui::Color32::from_gray(25))
+                                                    .strong(),
+                                            );
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.label(egui::RichText::new(badge_text).color(badge_color).small().strong());
+                                            });
                                         });
+                                        ui.add_space(6.0);
+                                        let preview: String = item.text.chars().take(110).collect();
+                                        let display = if item.text.chars().count() > 110 {
+                                            format!("{preview}...")
+                                        } else {
+                                            preview
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(display).color(egui::Color32::from_gray(30)),
+                                            )
+                                            .wrap(),
+                                        );
                                     });
-                                    ui.add_space(4.0);
-                                    let preview: String = item.text.chars().take(110).collect();
-                                    let display = if item.text.chars().count() > 110 {
-                                        format!("{preview}...")
-                                    } else {
-                                        preview
-                                    };
-                                    ui.label(display);
                                 })
                                 .response
                                 .interact(egui::Sense::click());
