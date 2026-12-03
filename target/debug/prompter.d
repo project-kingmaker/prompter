@@ -1,0 +1,1 @@
+/Users/leonid/src/prompter/target/debug/prompter: /Users/leonid/src/prompter/src/app.rs /Users/leonid/src/prompter/src/main.rs /Users/leonid/src/prompter/src/models.rs /Users/leonid/src/prompter/src/runner.rs /Users/leonid/src/prompter/src/storage.rs
