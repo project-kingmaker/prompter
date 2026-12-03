@@ -1,3 +1,4 @@
+mod api;
 mod app;
 mod models;
 mod runner;
@@ -25,6 +26,10 @@ struct Cli {
     /// Run all prompts non-interactively without opening the GUI
     #[arg(long)]
     headless: bool,
+
+    /// Port for the embedded local HTTP API server (GUI mode)
+    #[arg(long, env = "PROMPTER_PORT", default_value_t = crate::api::DEFAULT_PORT)]
+    port: u16,
 }
 
 fn run_headless(file: Option<PathBuf>, cmd: Option<String>) -> ExitCode {
@@ -85,10 +90,17 @@ fn main() -> ExitCode {
     };
 
     let initial_file = cli.file;
+    let port = cli.port;
     if let Err(e) = eframe::run_native(
         "Prompter",
         options,
-        Box::new(move |_cc| Ok(Box::new(PrompterApp::new(initial_file)))),
+        Box::new(move |cc| {
+            Ok(Box::new(PrompterApp::new(
+                initial_file,
+                port,
+                Some(cc.egui_ctx.clone()),
+            )))
+        }),
     ) {
         eprintln!("Failed to launch GUI: {e}");
         return ExitCode::FAILURE;

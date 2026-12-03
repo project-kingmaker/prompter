@@ -4,6 +4,9 @@ use std::sync::{mpsc, Arc};
 
 use eframe::egui;
 
+use crate::api::{
+    build_deck_snapshot, start_http_server, ApiCommand, ApiEnvelope, ApiResponse, ReorderBody,
+};
 use crate::models::{CommandTemplate, PromptItem, RunStatus};
 use crate::runner::{interpolate_command, spawn_batch_run, RunnerEvent};
 use crate::storage::{load_commands, load_prompts, save_commands, save_prompts};
@@ -21,11 +24,17 @@ pub struct PrompterApp {
     is_running: bool,
     cancel_flag: Arc<AtomicBool>,
     rx: Option<mpsc::Receiver<RunnerEvent>>,
+    api_rx: Option<mpsc::Receiver<ApiEnvelope>>,
+    api_url: Option<String>,
     status_banner: Option<String>,
 }
 
 impl PrompterApp {
-    pub fn new(initial_file: Option<PathBuf>) -> Self {
+    pub fn new(
+        initial_file: Option<PathBuf>,
+        port: u16,
+        repaint_ctx: Option<egui::Context>,
+    ) -> Self {
         let mut app = Self {
             prompts_path: None,
             prompts: Vec::new(),
@@ -37,8 +46,24 @@ impl PrompterApp {
             is_running: false,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             rx: None,
+            api_rx: None,
+            api_url: None,
             status_banner: None,
         };
+
+        if let Some(ctx) = repaint_ctx {
+            let (api_tx, api_rx) = mpsc::channel();
+            match start_http_server(port, api_tx, ctx) {
+                Ok(url) => {
+                    app.api_rx = Some(api_rx);
+                    app.api_url = Some(url);
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    app.status_banner = Some(err);
+                }
+            }
+        }
 
         if let Some(path) = initial_file {
             app.open_file(path);
@@ -165,12 +190,227 @@ impl PrompterApp {
             self.status_banner = Some(format!("Run complete: {ok_count} succeeded, {fail_count} failed."));
         }
     }
+
+    fn deck_snapshot(&self) -> crate::api::DeckSnapshot {
+        build_deck_snapshot(
+            self.prompts_path.as_deref(),
+            self.dirty,
+            self.selected_idx,
+            self.is_running,
+            &self.prompts,
+        )
+    }
+
+    fn poll_api_requests(&mut self) {
+        let mut pending = Vec::new();
+        if let Some(rx) = &self.api_rx {
+            while let Ok(env) = rx.try_recv() {
+                pending.push(env);
+            }
+        }
+        for env in pending {
+            let resp = self.apply_api_command(env.command);
+            let _ = env.reply_tx.send(resp);
+        }
+    }
+
+    pub fn apply_api_command(&mut self, cmd: ApiCommand) -> ApiResponse {
+        match cmd {
+            ApiCommand::GetDeck => {
+                let snap = self.deck_snapshot();
+                ApiResponse::ok(serde_json::to_value(snap).unwrap_or_default())
+            }
+            ApiCommand::GetPrompts => {
+                let snap = self.deck_snapshot();
+                ApiResponse::ok(serde_json::json!({
+                    "prompts": snap.prompts,
+                    "selected_index": snap.selected_index,
+                    "dirty": snap.dirty,
+                    "count": snap.count,
+                }))
+            }
+            ApiCommand::GetPrompt(idx) => {
+                let snap = self.deck_snapshot();
+                match snap.prompts.into_iter().nth(idx) {
+                    Some(p) => ApiResponse::ok(serde_json::to_value(p).unwrap_or_default()),
+                    None => ApiResponse::error(404, format!("Prompt index {idx} out of range")),
+                }
+            }
+            ApiCommand::AddPrompts(body) => {
+                if self.is_running {
+                    return ApiResponse::error(409, "Cannot modify prompts while a run is in progress");
+                }
+                let mut to_add = Vec::new();
+                if let Some(text) = body.text {
+                    to_add.push(text);
+                }
+                if let Some(texts) = body.texts {
+                    to_add.extend(texts);
+                }
+                if to_add.is_empty() {
+                    return ApiResponse::error(400, "Provide either 'text' or a non-empty 'texts' array");
+                }
+                let insert_at = body.index.unwrap_or(self.prompts.len());
+                if insert_at > self.prompts.len() {
+                    return ApiResponse::error(
+                        400,
+                        format!("Insert index {insert_at} out of range (len {})", self.prompts.len()),
+                    );
+                }
+                let count = to_add.len();
+                for (offset, text) in to_add.into_iter().enumerate() {
+                    self.prompts.insert(insert_at + offset, PromptItem::new(text));
+                }
+                let added_indices: Vec<usize> = (insert_at..insert_at + count).collect();
+                if body.select.unwrap_or(true) {
+                    self.selected_idx = added_indices.last().copied();
+                } else if let Some(sel) = self.selected_idx {
+                    if sel >= insert_at {
+                        self.selected_idx = Some(sel + count);
+                    }
+                }
+                self.dirty = true;
+                let snap = self.deck_snapshot();
+                ApiResponse::created(serde_json::json!({
+                    "added_indices": added_indices,
+                    "deck": snap,
+                }))
+            }
+            ApiCommand::UpdatePrompt(idx, body) => {
+                if self.is_running {
+                    return ApiResponse::error(409, "Cannot modify prompts while a run is in progress");
+                }
+                let Some(item) = self.prompts.get_mut(idx) else {
+                    return ApiResponse::error(404, format!("Prompt index {idx} out of range"));
+                };
+                item.text = body.text;
+                item.status = RunStatus::Idle;
+                item.last_output = None;
+                self.dirty = true;
+                let snap = self.deck_snapshot();
+                let prompt = snap.prompts.into_iter().nth(idx);
+                ApiResponse::ok(serde_json::json!({
+                    "prompt": prompt,
+                    "dirty": true,
+                }))
+            }
+            ApiCommand::DeletePrompt(idx) => {
+                if self.is_running {
+                    return ApiResponse::error(409, "Cannot modify prompts while a run is in progress");
+                }
+                if idx >= self.prompts.len() {
+                    return ApiResponse::error(404, format!("Prompt index {idx} out of range"));
+                }
+                self.prompts.remove(idx);
+                self.dirty = true;
+                self.selected_idx = match self.selected_idx {
+                    _ if self.prompts.is_empty() => None,
+                    Some(sel) if sel == idx => Some(idx.min(self.prompts.len() - 1)),
+                    Some(sel) if sel > idx => Some(sel - 1),
+                    other => other,
+                };
+                let snap = self.deck_snapshot();
+                ApiResponse::ok(serde_json::json!({
+                    "deleted_index": idx,
+                    "deck": snap,
+                }))
+            }
+            ApiCommand::ReplacePrompts(body) => {
+                if self.is_running {
+                    return ApiResponse::error(409, "Cannot modify prompts while a run is in progress");
+                }
+                self.prompts = body.prompts.into_iter().map(PromptItem::new).collect();
+                self.selected_idx = if self.prompts.is_empty() { None } else { Some(0) };
+                self.dirty = true;
+                let snap = self.deck_snapshot();
+                ApiResponse::ok(serde_json::json!({ "deck": snap }))
+            }
+            ApiCommand::ReorderPrompts(body) => {
+                if self.is_running {
+                    return ApiResponse::error(409, "Cannot modify prompts while a run is in progress");
+                }
+                let len = self.prompts.len();
+                match body {
+                    ReorderBody::Move { from_index, to_index } => {
+                        if from_index >= len || to_index >= len {
+                            return ApiResponse::error(
+                                400,
+                                format!("Indices out of range (len {len})"),
+                            );
+                        }
+                        if from_index != to_index {
+                            let item = self.prompts.remove(from_index);
+                            self.prompts.insert(to_index, item);
+                            if let Some(sel) = self.selected_idx {
+                                self.selected_idx = Some(if sel == from_index {
+                                    to_index
+                                } else if from_index < sel && sel <= to_index {
+                                    sel - 1
+                                } else if to_index <= sel && sel < from_index {
+                                    sel + 1
+                                } else {
+                                    sel
+                                });
+                            }
+                            self.dirty = true;
+                        }
+                    }
+                    ReorderBody::Order { order } => {
+                        if order.len() != len {
+                            return ApiResponse::error(
+                                400,
+                                format!("Order length {} does not match prompt count {len}", order.len()),
+                            );
+                        }
+                        let mut seen = vec![false; len];
+                        for &idx in &order {
+                            if idx >= len || seen[idx] {
+                                return ApiResponse::error(
+                                    400,
+                                    "Order must be a valid permutation of 0..prompts.len()",
+                                );
+                            }
+                            seen[idx] = true;
+                        }
+                        let old = std::mem::take(&mut self.prompts);
+                        let mut slots: Vec<Option<PromptItem>> = old.into_iter().map(Some).collect();
+                        self.prompts = order
+                            .iter()
+                            .filter_map(|&idx| slots[idx].take())
+                            .collect();
+                        if let Some(sel) = self.selected_idx {
+                            self.selected_idx = order.iter().position(|&idx| idx == sel);
+                        }
+                        self.dirty = true;
+                    }
+                }
+                let snap = self.deck_snapshot();
+                ApiResponse::ok(serde_json::json!({ "deck": snap }))
+            }
+            ApiCommand::SelectPrompt(body) => {
+                match body.index {
+                    Some(idx) if idx >= self.prompts.len() => {
+                        return ApiResponse::error(404, format!("Prompt index {idx} out of range"));
+                    }
+                    idx => {
+                        self.selected_idx = idx;
+                    }
+                }
+                let snap = self.deck_snapshot();
+                ApiResponse::ok(serde_json::json!({
+                    "selected_index": snap.selected_index,
+                    "deck": snap,
+                }))
+            }
+        }
+    }
 }
 
 impl eframe::App for PrompterApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.set_visuals(egui::Visuals::light());
         self.poll_runner_events();
+        self.poll_api_requests();
 
         // Top Panel: File bar + Aggregated Commands Section
         egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
@@ -200,6 +440,11 @@ impl eframe::App for PrompterApp {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "(No file loaded)".to_string());
                 ui.label(egui::RichText::new(file_label).weak());
+
+                if let Some(url) = &self.api_url {
+                    ui.separator();
+                    ui.label(egui::RichText::new(format!("MCP API: {url}")).small().weak());
+                }
             });
 
             ui.separator();
@@ -458,5 +703,85 @@ impl eframe::App for PrompterApp {
                     });
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{AddPromptsBody, ReplacePromptsBody, SelectPromptBody, UpdatePromptBody};
+
+    #[test]
+    fn api_crud_and_reorder_updates_dirty_and_selection() {
+        let mut app = PrompterApp::new(None, 0, None);
+        assert!(!app.dirty);
+        assert!(app.prompts.is_empty());
+
+        // Add multiple prompts
+        let res = app.apply_api_command(ApiCommand::AddPrompts(AddPromptsBody {
+            text: None,
+            texts: Some(vec!["one".into(), "two".into(), "three".into()]),
+            index: None,
+            select: Some(true),
+        }));
+        assert_eq!(res.status, 201);
+        assert!(app.dirty);
+        assert_eq!(app.prompts.len(), 3);
+        assert_eq!(app.selected_idx, Some(2));
+
+        // Update prompt 1
+        let res = app.apply_api_command(ApiCommand::UpdatePrompt(
+            1,
+            UpdatePromptBody { text: "two-edited".into() },
+        ));
+        assert_eq!(res.status, 200);
+        assert_eq!(app.prompts[1].text, "two-edited");
+
+        // Reorder: move index 2 ("three") to index 0
+        let res = app.apply_api_command(ApiCommand::ReorderPrompts(ReorderBody::Move {
+            from_index: 2,
+            to_index: 0,
+        }));
+        assert_eq!(res.status, 200);
+        assert_eq!(app.prompts[0].text, "three");
+        assert_eq!(app.prompts[1].text, "one");
+        assert_eq!(app.prompts[2].text, "two-edited");
+        assert_eq!(app.selected_idx, Some(0));
+
+        // Delete index 1 ("one")
+        let res = app.apply_api_command(ApiCommand::DeletePrompt(1));
+        assert_eq!(res.status, 200);
+        assert_eq!(app.prompts.len(), 2);
+        assert_eq!(app.selected_idx, Some(0));
+
+        // Select index 1
+        let res = app.apply_api_command(ApiCommand::SelectPrompt(SelectPromptBody { index: Some(1) }));
+        assert_eq!(res.status, 200);
+        assert_eq!(app.selected_idx, Some(1));
+
+        // Replace all
+        let res = app.apply_api_command(ApiCommand::ReplacePrompts(ReplacePromptsBody {
+            prompts: vec!["alpha".into(), "beta".into()],
+        }));
+        assert_eq!(res.status, 200);
+        assert_eq!(app.prompts.len(), 2);
+        assert_eq!(app.prompts[0].text, "alpha");
+        assert_eq!(app.selected_idx, Some(0));
+    }
+
+    #[test]
+    fn api_rejects_mutations_while_running() {
+        let mut app = PrompterApp::new(None, 0, None);
+        app.prompts.push(PromptItem::new("p1".into()));
+        app.is_running = true;
+
+        let res = app.apply_api_command(ApiCommand::AddPrompts(AddPromptsBody {
+            text: Some("p2".into()),
+            texts: None,
+            index: None,
+            select: None,
+        }));
+        assert_eq!(res.status, 409);
+        assert_eq!(app.prompts.len(), 1);
     }
 }
