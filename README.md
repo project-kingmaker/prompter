@@ -41,11 +41,11 @@ flowchart LR
 
 ### Quick Install (One-Liner)
 
-Download the pre-built Apple Silicon (`arm64`) binary for `v1.0.0` directly from GitHub Releases:
+Download the pre-built Apple Silicon (`arm64`) binary for `v1.0.1` directly from GitHub Releases:
 
 ```bash
 mkdir -p ~/.local/bin && \
-curl -fsSL https://github.com/project-kingmaker/prompter/releases/download/v1.0.0/prompter -o ~/.local/bin/prompter && \
+curl -fsSL https://github.com/project-kingmaker/prompter/releases/download/v1.0.1/prompter -o ~/.local/bin/prompter && \
 chmod +x ~/.local/bin/prompter
 ```
 
