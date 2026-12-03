@@ -37,25 +37,47 @@ flowchart LR
     E --> F["Target CLI / Shell Command"]
 ```
 
+## Installation on macOS
+
+### Quick Install (One-Liner)
+
+Download the pre-built Apple Silicon (`arm64`) binary for `v0.1.0` directly from GitHub Releases:
+
+```bash
+mkdir -p ~/.local/bin && \
+curl -fsSL https://github.com/project-kingmaker/prompter/releases/download/v0.1.0/prompter -o ~/.local/bin/prompter && \
+chmod +x ~/.local/bin/prompter
+```
+
+### PATH Setup
+
+Ensure `~/.local/bin` is in your `$PATH` (for example, in `~/.zshrc`):
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### macOS Gatekeeper Note
+
+If macOS blocks execution of the unnotarized binary, clear the quarantine attribute:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/prompter
+```
+
+### Building from Source
+
+Alternatively, build from source using Cargo (requires [Rust](https://www.rust-lang.org/tools/install) 2021 edition or newer):
+
+```bash
+cargo build --release
+```
+
+The compiled binary will be available at `target/release/prompter` (or install directly with `cargo install --path .`).
+
 ## Quickstart
 
-### Prerequisites
-
-- [Rust](https://www.rust-lang.org/tools/install) (2021 edition or newer)
-
-### Installation
-
-Install directly from the repository:
-
-```bash
-cargo install --path .
-```
-
-Or run without installing:
-
-```bash
-cargo run -- --help
-```
+### Run Without Installing
 
 ### Usage
 
