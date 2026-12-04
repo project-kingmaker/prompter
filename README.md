@@ -21,7 +21,7 @@ Working with AI CLIs, code generators, or shell scripts often means copy-pasting
 
 - **Visual Prompt Cards**: Clean, native desktop interface built with `eframe` / `egui` for browsing and running prompts.
 - **Headless Batch Mode**: Pass `--headless` to run all prompts sequentially in the terminal with exit-code tracking and timing.
-- **Command Templates**: Substitute `{{prompt}}` into any shell command (e.g., `llm "{{prompt}}"`, `echo {{prompt}}`, or custom scripts).
+- **Command Templates**: Substitute `{{prompt}}` (or `{{raw_prompt}}` without outer single quotes, e.g. `'prefix {{raw_prompt}} suffix'`) into any shell command (`llm "{{prompt}}"`, `echo {{prompt}}`, or custom scripts).
 - **Native File Picker & Persistent Presets**: Load JSON prompt files via `rfd` and save reusable command templates locally via `dirs`.
 - **Single-Binary Native Performance**: Written in Rust with zero runtime dependencies.
 
@@ -119,6 +119,6 @@ If `--cmd` is omitted in `--headless` mode, `prompter` uses your first saved com
 | :--- | :--- |
 | `src/main.rs` | CLI argument parsing (`clap`) and `--headless` batch execution |
 | `src/app.rs` | Native GUI state, card layout, and user interactions (`eframe` / `egui`, `rfd`) |
-| `src/runner.rs` | Command template substitution (`{{prompt}}`) and process execution |
+| `src/runner.rs` | Command template substitution (`{{prompt}}`, `{{raw_prompt}}`) and process execution |
 | `src/storage.rs` | Loading/saving JSON prompt lists and command presets (`serde`, `serde_json`, `dirs`) |
 | `src/models.rs` | Core data structures for prompts, commands, and execution results |
