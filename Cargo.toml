@@ -1,8 +1,17 @@
 [package]
-name = "prompter"
+name = "prompter-cli"
 version = "1.1.0"
 edition = "2021"
 description = "Visual prompt card manager and CLI command runner for JSON prompt lists"
+license = "MIT"
+repository = "https://github.com/project-kingmaker/prompter"
+readme = "README.md"
+keywords = ["prompt", "cli", "gui", "egui", "runner"]
+categories = ["command-line-utilities", "gui"]
+
+[[bin]]
+name = "prompter"
+path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
