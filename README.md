@@ -8,6 +8,8 @@
 
 `prompter` turns plain JSON arrays of prompts into an interactive desktop card deck—or a scriptable batch pipeline—so you can organize, test, and execute prompts against any CLI tool using customizable command templates.
 
+![prompter GUI](docs/screenshot.png)
+
 ---
 
 ## Why `prompter`?
