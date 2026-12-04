@@ -43,20 +43,23 @@ fn shell_escape_double_inner(s: &str) -> String {
     out
 }
 
-/// Interpolate `{{prompt}}` and `{{prompt_id}}` into a shell command template safely.
+/// Interpolate `{{prompt}}`, `{{raw_prompt}}`, and `{{prompt_id}}` into a shell command template safely.
 ///
 /// - `"{{prompt}}"` is replaced with `"<double-quote-escaped>"`.
 /// - `'{{prompt}}'` or bare `{{prompt}}` is replaced with `'<single-quote-escaped>'`.
+/// - `{{raw_prompt}}` is replaced with `<single-quote-escaped>` (identical to `{{prompt}}` without the outer `'`).
 /// - `{{prompt_id}}` is replaced with the 1-based prompt number.
 pub fn interpolate_command(template: &str, prompt: &str, prompt_id: usize) -> String {
     let double_escaped = format!("\"{}\"", shell_escape_double_inner(prompt));
     let single_escaped = shell_escape_single(prompt);
+    let raw_prompt = &single_escaped[1..single_escaped.len() - 1];
     let prompt_id_str = prompt_id.to_string();
 
     template
         .replace("\"{{prompt}}\"", &double_escaped)
         .replace("'{{prompt}}'", &single_escaped)
         .replace("{{prompt}}", &single_escaped)
+        .replace("{{raw_prompt}}", raw_prompt)
         .replace("{{prompt_id}}", &prompt_id_str)
 }
 
@@ -170,5 +173,27 @@ mod tests {
         let res = execute_single("echo {{prompt}}", "hello world", 1);
         assert_eq!(res.exit_code, Some(0));
         assert_eq!(res.stdout.trim(), "hello world");
+    }
+
+    #[test]
+    fn interpolate_raw_prompt_strips_outer_quotes() {
+        let prompt = "it's $HOME\nline2";
+        let full = interpolate_command("{{prompt}}", prompt, 1);
+        let raw = interpolate_command("{{raw_prompt}}", prompt, 1);
+        assert_eq!(raw, full[1..full.len() - 1]);
+        assert_eq!(raw, "it'\\''s $HOME\nline2");
+    }
+
+    #[test]
+    fn interpolate_raw_prompt_rewrapped_and_executed() {
+        let res = execute_single("echo 'prefix {{raw_prompt}} suffix'", "it's $HOME", 1);
+        assert_eq!(res.exit_code, Some(0));
+        assert_eq!(res.stdout.trim(), "prefix it's $HOME suffix");
+    }
+
+    #[test]
+    fn interpolate_raw_prompt_empty_string() {
+        let raw = interpolate_command("{{raw_prompt}}", "", 1);
+        assert_eq!(raw, "");
     }
 }
