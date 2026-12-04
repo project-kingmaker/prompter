@@ -56,7 +56,7 @@ fn run_headless(file: Option<PathBuf>, cmd: Option<String>) -> ExitCode {
 
     let mut any_failed = false;
     for (idx, prompt) in prompts.iter().enumerate() {
-        let out = execute_single(&template, prompt);
+        let out = execute_single(&template, prompt, idx + 1);
         let code = out.exit_code.unwrap_or(-1);
         println!("=== Prompt #{} (exit {}, {} ms) ===", idx + 1, code, out.duration_ms);
         if !out.stdout.is_empty() {
