@@ -43,22 +43,25 @@ fn shell_escape_double_inner(s: &str) -> String {
     out
 }
 
-/// Interpolate `{{prompt}}` into a shell command template safely.
+/// Interpolate `{{prompt}}` and `{{prompt_id}}` into a shell command template safely.
 ///
 /// - `"{{prompt}}"` is replaced with `"<double-quote-escaped>"`.
 /// - `'{{prompt}}'` or bare `{{prompt}}` is replaced with `'<single-quote-escaped>'`.
-pub fn interpolate_command(template: &str, prompt: &str) -> String {
+/// - `{{prompt_id}}` is replaced with the 1-based prompt number.
+pub fn interpolate_command(template: &str, prompt: &str, prompt_id: usize) -> String {
     let double_escaped = format!("\"{}\"", shell_escape_double_inner(prompt));
     let single_escaped = shell_escape_single(prompt);
+    let prompt_id_str = prompt_id.to_string();
 
     template
         .replace("\"{{prompt}}\"", &double_escaped)
         .replace("'{{prompt}}'", &single_escaped)
         .replace("{{prompt}}", &single_escaped)
+        .replace("{{prompt_id}}", &prompt_id_str)
 }
 
-pub fn execute_single(template: &str, prompt: &str) -> CommandOutput {
-    let cmd_str = interpolate_command(template, prompt);
+pub fn execute_single(template: &str, prompt: &str, prompt_id: usize) -> CommandOutput {
+    let cmd_str = interpolate_command(template, prompt, prompt_id);
     let start = Instant::now();
 
     let output = Command::new("sh")
@@ -122,7 +125,7 @@ pub fn spawn_batch_run(
                     ctx.request_repaint();
                 }
 
-                let result = execute_single(&template, prompt_text);
+                let result = execute_single(&template, prompt_text, prompt_idx + 1);
                 let _ = tx.send(RunnerEvent::Finished(prompt_idx, result));
                 if let Some(ctx) = &repaint_ctx {
                     ctx.request_repaint();
@@ -146,19 +149,25 @@ mod tests {
 
     #[test]
     fn interpolate_bare_prompt_with_quotes_and_dollars() {
-        let out = interpolate_command("echo {{prompt}}", "it's $HOME\nline2");
+        let out = interpolate_command("echo {{prompt}}", "it's $HOME\nline2", 1);
         assert_eq!(out, "echo 'it'\\''s $HOME\nline2'");
     }
 
     #[test]
     fn interpolate_double_quoted_prompt() {
-        let out = interpolate_command("claude -p \"{{prompt}}\"", "say \"hi\" $USER");
+        let out = interpolate_command("claude -p \"{{prompt}}\"", "say \"hi\" $USER", 1);
         assert_eq!(out, "claude -p \"say \\\"hi\\\" \\$USER\"");
     }
 
     #[test]
+    fn interpolate_prompt_id() {
+        let out = interpolate_command("echo {{prompt_id}}: {{prompt}}", "hello", 3);
+        assert_eq!(out, "echo 3: 'hello'");
+    }
+
+    #[test]
     fn execute_echo_succeeds() {
-        let res = execute_single("echo {{prompt}}", "hello world");
+        let res = execute_single("echo {{prompt}}", "hello world", 1);
         assert_eq!(res.exit_code, Some(0));
         assert_eq!(res.stdout.trim(), "hello world");
     }

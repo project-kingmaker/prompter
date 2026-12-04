@@ -578,7 +578,7 @@ impl eframe::App for PrompterApp {
                         if let (Some(item), Some(cmd)) = (self.prompts.get(idx), self.active_command()) {
                             ui.add_space(6.0);
                             ui.label(egui::RichText::new("Interpolated Command Preview:").strong());
-                            let preview = interpolate_command(&cmd.template, &item.text);
+                            let preview = interpolate_command(&cmd.template, &item.text, idx + 1);
                             ui.monospace(preview);
                         }
 
