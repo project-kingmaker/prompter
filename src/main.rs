@@ -19,7 +19,7 @@ struct Cli {
     /// Path to a JSON file containing an array of prompt strings
     file: Option<PathBuf>,
 
-    /// Command template with {{prompt}} placeholder (used in --headless mode)
+    /// Command template with {{prompt}} or {{raw_prompt}} placeholder (used in --headless mode)
     #[arg(long)]
     cmd: Option<String>,
 
